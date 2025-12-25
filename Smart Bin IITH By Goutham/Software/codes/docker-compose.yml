@@ -1,0 +1,117 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: timescale/timescaledb:latest-pg14
+    container_name: smart_waste_db
+    environment:
+      POSTGRES_DB: smart_waste
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - smart_waste_network
+    restart: unless-stopped
+
+  mqtt:
+    image: eclipse-mosquitto:2
+    container_name: smart_waste_mqtt
+    ports:
+      - "1883:1883"
+      - "9001:9001"
+    volumes:
+      - ./mosquitto/config:/mosquitto/config
+      - ./mosquitto/data:/mosquitto/data
+      - ./mosquitto/log:/mosquitto/log
+    networks:
+      - smart_waste_network
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: smart_waste_redis
+    ports:
+      - "6379:6379"
+    networks:
+      - smart_waste_network
+    restart: unless-stopped
+
+  mqtt_receiver:
+    build: 
+      context: ./Software/backend
+      dockerfile: Dockerfile.mqtt
+    container_name: smart_waste_mqtt_receiver
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/smart_waste
+      MQTT_BROKER: mqtt
+      MQTT_PORT: 1883
+    depends_on:
+      - postgres
+      - mqtt
+      - redis
+    networks:
+      - smart_waste_network
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: ./Software/dashboard
+      dockerfile: Dockerfile
+    container_name: smart_waste_dashboard
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/smart_waste
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8050:8050"
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - smart_waste_network
+    restart: unless-stopped
+    volumes:
+      - ./Software/dashboard:/app
+
+  api:
+    build:
+      context: ./Software/backend
+      dockerfile: Dockerfile.api
+    container_name: smart_waste_api
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/smart_waste
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "5000:5000"
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - smart_waste_network
+    restart: unless-stopped
+
+  simulator:
+    build:
+      context: ./Software/simulator
+      dockerfile: Dockerfile
+    container_name: smart_waste_simulator
+    environment:
+      MQTT_BROKER: mqtt
+      MQTT_PORT: 1883
+      NUM_BINS: 50
+      UPDATE_INTERVAL: 30
+    depends_on:
+      - mqtt
+    networks:
+      - smart_waste_network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+
+networks:
+  smart_waste_network:
+    driver: bridge
